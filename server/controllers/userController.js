@@ -123,6 +123,7 @@ export const processLevelIncome = async (dbClient, buyerId, depositAmount) => {
 };
 
 /* GET ALL USERS (admin) */
+/* GET ALL USERS (admin) */
 export const getAllUsers = async (req, res) => {
   try {
     const result = await pool.query(`
@@ -136,21 +137,75 @@ export const getAllUsers = async (req, res) => {
         u.role,
         u.status AS login_status,
 
-        CASE
-          WHEN COUNT(up.id) > 0 THEN true
-          ELSE false
-        END AS has_active_plan
+        -- Active Plan Status
+        EXISTS (
+          SELECT 1 FROM user_plans up 
+          WHERE up.user_id = u.id AND up.status = 'active'
+        ) AS has_active_plan,
+
+        -- Total Deposit (Active & Completed plans)
+        COALESCE((
+          SELECT SUM(amount) 
+          FROM user_plans 
+          WHERE user_id = u.id AND status IN ('active', 'completed')
+        ), 0) AS total_deposit,
+
+        -- Level Income
+        COALESCE((
+          SELECT SUM(amount) 
+          FROM level_income 
+          WHERE user_id = u.id AND income_type = 'level'
+        ), 0) AS level_income,
+
+        -- Direct Income
+        COALESCE((
+          SELECT SUM(amount) 
+          FROM level_income 
+          WHERE user_id = u.id AND income_type IN ('direct', 'plan_direct')
+        ), 0) AS direct_income,
+
+        -- ROI Income
+        COALESCE((
+          SELECT SUM(amount) 
+          FROM roi_transactions 
+          WHERE user_id = u.id
+        ), 0) AS roi_income,
+
+        -- Total Withdrawals (Non-rejected, to calculate accurate wallet balance)
+        COALESCE((
+          SELECT SUM(amount) 
+          FROM withdrawals 
+          WHERE user_id = u.id AND status != 'rejected'
+        ), 0) AS total_withdrawn
 
       FROM users u
-      LEFT JOIN user_plans up
-        ON up.user_id = u.id
-        AND up.status = 'active'
-
-      GROUP BY u.id
       ORDER BY u.id DESC
     `);
 
-    res.json(result.rows);
+    // Calculate Wallet Balance & Avg Coin on the server
+    const usersWithFinancials = result.rows.map((u) => {
+      const totalDeposit = Number(u.total_deposit || 0);
+      const levelIncome = Number(u.level_income || 0);
+      const directIncome = Number(u.direct_income || 0);
+      const roiIncome = Number(u.roi_income || 0);
+      const totalWithdrawn = Number(u.total_withdrawn || 0);
+
+      // Wallet Balance = Total Earned (Level + Direct + ROI) - Withdrawn
+      const walletBalance = Math.max(0, (levelIncome + directIncome + roiIncome) - totalWithdrawn);
+      const avgCoin = walletBalance / 25;
+
+      return {
+        ...u,
+        total_deposit: totalDeposit,
+        level_income: levelIncome,
+        direct_income: directIncome,
+        roi_income: roiIncome,
+        wallet_balance: walletBalance,
+        avg_coin: avgCoin,
+      };
+    });
+
+    res.json(usersWithFinancials);
   } catch (error) {
     console.error("getAllUsers error:", error);
     res.status(500).json({ error: error.message });

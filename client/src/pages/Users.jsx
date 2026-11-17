@@ -1,7 +1,8 @@
 import React, { useState, useMemo, useEffect, useRef } from "react";
-import { FaEllipsisV, FaSearch, FaUser, FaEnvelope, FaPhone, FaWallet, FaCalendarAlt } from "react-icons/fa";
+import { FaEllipsisV, FaUser, FaEnvelope, FaPhone, FaWallet, FaCalendarAlt, FaFileExcel } from "react-icons/fa";
 import axios from "axios";
 import { useNavigate } from "react-router-dom";
+import * as XLSX from "xlsx";
 
 const Users = () => {
     const navigate = useNavigate();
@@ -39,21 +40,10 @@ const Users = () => {
 
         return users.filter((user) => {
             return (
-                String(user.username || "")
-                    .toLowerCase()
-                    .includes(searchValue) ||
-
-                String(user.email || "")
-                    .toLowerCase()
-                    .includes(searchValue) ||
-
-                String(user.phone || "")
-                    .toLowerCase()
-                    .includes(searchValue) ||
-
-                String(user.userCode || "")
-                    .toLowerCase()
-                    .includes(searchValue)
+                String(user.username || "").toLowerCase().includes(searchValue) ||
+                String(user.email || "").toLowerCase().includes(searchValue) ||
+                String(user.phone || "").toLowerCase().includes(searchValue) ||
+                String(user.userCode || "").toLowerCase().includes(searchValue)
             );
         });
     }, [users, search]);
@@ -68,21 +58,19 @@ const Users = () => {
     const toggleStatus = async (id) => {
         try {
             const token = localStorage.getItem("token");
-            const user = users.find(u => u.id === id);
+            const user = users.find((u) => u.id === id);
             const newStatus = !user.status;
 
             await axios.put(
                 `${import.meta.env.VITE_APP_BASE_URL}/api/users/${id}/status`,
                 { status: newStatus },
                 {
-                    headers: { Authorization: `Bearer ${token}` }
+                    headers: { Authorization: `Bearer ${token}` },
                 }
             );
 
-            setUsers(prev =>
-                prev.map((u) =>
-                    u.id === id ? { ...u, status: newStatus } : u
-                )
+            setUsers((prev) =>
+                prev.map((u) => (u.id === id ? { ...u, status: newStatus } : u))
             );
         } catch (err) {
             console.error(err);
@@ -125,17 +113,26 @@ const Users = () => {
                     }
                 );
 
-                const formatted = res.data.map((u) => ({
-                    id: u.id,
-                    username: u.name || "",
-                    userCode: u.user_code || "",
-                    email: u.email || "",
-                    phone: u.phone || "",
-                    wallet: "-",
-                    created: formatDateTime(u.created_at),
-                    status: u.login_status ?? false,
-                    active: u.has_active_plan ?? false,
-                }));
+                const formatted = res.data.map((u) => {
+                    const walletBal = Number(u.wallet_balance || 0);
+                    return {
+                        id: u.id,
+                        username: u.name || "",
+                        userCode: u.user_code || "",
+                        email: u.email || "",
+                        phone: u.phone || "",
+                        totalDeposit: Number(u.total_deposit || 0),
+                        levelIncome: Number(u.level_income || 0),
+                        directIncome: Number(u.direct_income || 0),
+                        roiIncome: Number(u.roi_income || 0),
+                        walletBalance: walletBal,
+                        avgCoin: Number(u.avg_coin ?? walletBal / 25),
+                        wallet: `$${walletBal.toFixed(2)}`,
+                        created: formatDateTime(u.created_at),
+                        status: u.login_status ?? false,
+                        active: u.has_active_plan ?? false,
+                    };
+                });
 
                 setUsers(formatted);
             } catch (err) {
@@ -148,6 +145,51 @@ const Users = () => {
 
         fetchUsers();
     }, []);
+
+    // ================= EXCEL EXPORT FUNCTION =================
+    const handleDownloadExcel = () => {
+        if (filteredUsers.length === 0) {
+            alert("No user records available to export.");
+            return;
+        }
+
+        const excelData = filteredUsers.map((user, index) => ({
+            "S.No": index + 1,
+            "User Name": user.username || "-",
+            "Code": user.userCode || "-",
+            "Mail": user.email || "-",
+            "Phone Number": user.phone || "-",
+            "Total Deposit": Number(user.totalDeposit.toFixed(2)),
+            "Level Income": Number(user.levelIncome.toFixed(2)),
+            "Direct Income": Number(user.directIncome.toFixed(2)),
+            "ROI Income": Number(user.roiIncome.toFixed(2)),
+            "Wallet Balance": Number(user.walletBalance.toFixed(2)),
+            "Avg Coin": Number((user.walletBalance / 25).toFixed(4)),
+        }));
+
+        const worksheet = XLSX.utils.json_to_sheet(excelData);
+
+        // Auto-adjust column widths for readability
+        worksheet["!cols"] = [
+            { wch: 6 },  // S.No
+            { wch: 22 }, // User Name
+            { wch: 15 }, // Code
+            { wch: 28 }, // Mail
+            { wch: 16 }, // Phone Number
+            { wch: 15 }, // Total Deposit
+            { wch: 15 }, // Level Income
+            { wch: 15 }, // Direct Income
+            { wch: 15 }, // ROI Income
+            { wch: 16 }, // Wallet Balance
+            { wch: 15 }, // Avg Coin
+        ];
+
+        const workbook = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(workbook, worksheet, "Users_Report");
+
+        const dateStr = new Date().toISOString().split("T")[0];
+        XLSX.writeFile(workbook, `Users_Financial_Report_${dateStr}.xlsx`);
+    };
 
     const handleLoginAsUser = async (id) => {
         try {
@@ -186,16 +228,14 @@ const Users = () => {
                 {
                     name: editUser.username,
                     email: editUser.email,
-                    phone: editUser.phone
+                    phone: editUser.phone,
                 },
                 {
-                    headers: { Authorization: `Bearer ${token}` }
+                    headers: { Authorization: `Bearer ${token}` },
                 }
             );
 
-            setUsers(users.map((u) =>
-                u.id === editUser.id ? editUser : u
-            ));
+            setUsers(users.map((u) => (u.id === editUser.id ? editUser : u)));
             setEditUser(null);
         } catch (err) {
             alert("Failed to update user");
@@ -208,7 +248,7 @@ const Users = () => {
             await axios.delete(
                 `${import.meta.env.VITE_APP_BASE_URL}/api/users/${deleteUserId}`,
                 {
-                    headers: { Authorization: `Bearer ${token}` }
+                    headers: { Authorization: `Bearer ${token}` },
                 }
             );
 
@@ -252,23 +292,35 @@ const Users = () => {
     return (
         <div className="w-full max-w-7xl mx-auto space-y-8 text-slate-800 select-none bg-white/90 p-6 rounded-2xl shadow-md">
             {/* Header Card */}
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-6 border-b border-slate-200">
+            <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 pb-6 border-b border-slate-200">
                 <div>
                     <h2 className="text-2xl sm:text-3xl font-black tracking-tight text-slate-900">User Management</h2>
                     <p className="text-xs sm:text-sm text-slate-500 mt-1 font-medium">Manage platform authorization profiles and records</p>
                 </div>
 
-                <div className="relative w-full sm:w-72 lg:w-96">
-                    <input
-                        type="text"
-                        placeholder="Search by Name, Email, Phone or User Code..."
-                        value={search}
-                        onChange={(e) => {
-                            setSearch(e.target.value);
-                            setPage(1);
-                        }}
-                        className="w-full bg-white border border-slate-300 rounded-xl py-2.5 px-4 text-sm text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#0437cc] focus:bg-white shadow-xs transition duration-200"
-                    />
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 w-full md:w-auto">
+                    <button
+                        onClick={handleDownloadExcel}
+                        disabled={loading || filteredUsers.length === 0}
+                                    className="px-4 py-2.5 text-xs font-bold rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 transition-all flex items-center justify-center gap-2 shadow-xs active:scale-95 cursor-pointer"
+
+                    >
+                        <FaFileExcel className="text-base" />
+                        <span>Download Excel</span>
+                    </button>
+                    <div className="relative w-full sm:w-72 lg:w-80">
+                        <input
+                            type="text"
+                            placeholder="Search by Name, Email, Phone or Code..."
+                            value={search}
+                            onChange={(e) => {
+                                setSearch(e.target.value);
+                                setPage(1);
+                            }}
+                            className="w-full bg-white border border-slate-300 rounded-xl py-2.5 px-4 text-sm text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#0437cc] focus:bg-white shadow-xs transition duration-200"
+                        />
+                    </div>
+
                 </div>
             </div>
 
@@ -320,18 +372,19 @@ const Users = () => {
                                         </td>
                                         <td className="py-4 px-6 text-slate-600 max-w-[200px] truncate">{user.email}</td>
                                         <td className="py-4 px-5 text-center">
-                                            <span className={`inline-flex px-2.5 py-1 text-xs font-bold rounded-md ${user.active
-                                                    ? "bg-emerald-50 text-emerald-600 border border-emerald-200"
-                                                    : "bg-amber-50 text-amber-600 border border-amber-200"
-                                                }`}>
+                                            <span
+                                                className={`inline-flex px-2.5 py-1 text-xs font-bold rounded-md ${
+                                                    user.active
+                                                        ? "bg-emerald-50 text-emerald-600 border border-emerald-200"
+                                                        : "bg-amber-50 text-amber-600 border border-amber-200"
+                                                }`}
+                                            >
                                                 {user.active ? "Active" : "Inactive"}
                                             </span>
                                         </td>
                                         <td className="py-4 px-6 text-slate-700 font-medium">{user.phone}</td>
                                         <td className="py-4 px-6 text-emerald-600 font-bold">{user.wallet}</td>
-                                        <td className="py-4 px-5 text-center"
-                                            onClick={(e) => e.stopPropagation()}
-                                        >
+                                        <td className="py-4 px-5 text-center" onClick={(e) => e.stopPropagation()}>
                                             <label className="relative inline-flex items-center cursor-pointer justify-center select-none">
                                                 <input
                                                     type="checkbox"
@@ -345,9 +398,7 @@ const Users = () => {
                                         <td className="py-4 px-6 text-slate-500 text-xs font-medium">{user.created}</td>
 
                                         {/* DROPDOWN MENU CELL */}
-                                        <td className="py-4 px-6 text-center relative overflow-visible"
-                                            onClick={(e) => e.stopPropagation()}
-                                        >
+                                        <td className="py-4 px-6 text-center relative overflow-visible" onClick={(e) => e.stopPropagation()}>
                                             <button
                                                 onClick={(e) => {
                                                     e.stopPropagation();
@@ -431,10 +482,11 @@ const Users = () => {
                                 <button
                                     key={i}
                                     onClick={() => setPage(p)}
-                                    className={`h-8 w-8 inline-flex items-center justify-center rounded-lg text-xs font-bold transition duration-150 active:scale-95 cursor-pointer ${page === p
+                                    className={`h-8 w-8 inline-flex items-center justify-center rounded-lg text-xs font-bold transition duration-150 active:scale-95 cursor-pointer ${
+                                        page === p
                                             ? "bg-[#0437cc] text-white shadow-xs"
                                             : "border border-slate-300 bg-white text-slate-700 hover:bg-slate-100"
-                                        }`}
+                                    }`}
                                 >
                                     {p}
                                 </button>
