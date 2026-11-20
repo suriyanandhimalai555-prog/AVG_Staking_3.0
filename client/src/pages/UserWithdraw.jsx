@@ -10,14 +10,8 @@ import {
   FiPlus, 
   FiX, 
   FiDollarSign, 
-  FiCreditCard, 
-  FiLayers, 
-  FiTrendingUp, 
-  FiShield, 
   FiChevronLeft, 
   FiChevronRight,
-  FiClock,
-  FiCheckCircle,
   FiAlertCircle
 } from "react-icons/fi";
 
@@ -72,6 +66,12 @@ const UserWithdraw = () => {
     return `${day}/${month}/${year}, ${hours}:${minutes}:${seconds} ${ampm}`;
   };
 
+  const formatCurrencyLabel = (currencyCode) => {
+    const code = String(currencyCode || "").toUpperCase();
+    if (code === "AVG" || code === "AVG COIN") return "AVG Coin";
+    return code || "INR";
+  };
+
   const fetchBankDetails = async () => {
     try {
       const res = await axios.get(
@@ -115,6 +115,7 @@ const UserWithdraw = () => {
         return {
           id: w.id,
           currency: currencyType,
+          currencyLabel: formatCurrencyLabel(currencyType),
           transactionId: w.transaction_id || "",
           proof: w.transaction_proof || "",
           request: `$${amount.toFixed(2)}`,
@@ -136,11 +137,21 @@ const UserWithdraw = () => {
   }, []);
 
   const filteredData = useMemo(() => {
+    const q = search.toLowerCase().trim();
+    if (!q) return data;
     return data.filter((item) =>
-      Object.values(item)
-        .join("")
+      [
+        item.currency,
+        item.currencyLabel,
+        item.transactionId,
+        item.proof,
+        item.request,
+        item.approved,
+        item.status,
+      ]
+        .join(" ")
         .toLowerCase()
-        .includes(search.toLowerCase())
+        .includes(q)
     );
   }, [search, data]);
 
@@ -344,8 +355,14 @@ const UserWithdraw = () => {
                         </td>
 
                         <td className="py-4 px-4 font-bold text-slate-900">
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-100 text-slate-700 text-xs">
-                            {item.currency}
+                          <span
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-bold ${
+                              item.currency === "AVG"
+                                ? "bg-indigo-50 text-indigo-700 border border-indigo-200"
+                                : "bg-slate-100 text-slate-700 border border-slate-200"
+                            }`}
+                          >
+                            {item.currencyLabel}
                           </span>
                         </td>
 
