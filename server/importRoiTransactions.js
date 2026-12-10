@@ -432,7 +432,7 @@ const importROI = async () => {
     console.log("Importing ROI transactions...");
     await client.query("BEGIN");
 
-    const workbook = xlsx.readFile("./roi-dec10.xlsx", {
+    const workbook = xlsx.readFile("./roi-dec10(3).xlsx", {
       cellDates: true,
     });
 

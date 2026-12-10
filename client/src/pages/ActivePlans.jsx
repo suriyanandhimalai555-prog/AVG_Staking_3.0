@@ -16,13 +16,15 @@ import {
   FiCalendar, 
   FiUser, 
   FiLayers,
-  FiDownload
+  FiDownload,
+  FiFilter
 } from "react-icons/fi";
 
 const ActivePlans = () => {
   const [currentPage, setCurrentPage] = useState(1);
   const [rowsPerPage, setRowsPerPage] = useState(10);
   const [searchTerm, setSearchTerm] = useState('');
+  const [statusFilter, setStatusFilter] = useState('All');
   const [plansData, setPlansData] = useState([]);
   const [requestPlans, setRequestPlans] = useState([]);
   const [showRequests, setShowRequests] = useState(false);
@@ -106,7 +108,7 @@ const ActivePlans = () => {
         userCode: item.user_code || '-',
         planName: item.plan_name || 'N/A',
         amount: `$${Number(item.amount ?? 0).toLocaleString()}`,
-        status: String(item.status || '').toLowerCase() === 'pending' ? 'Pending' : String(item.status || ''),
+        status: String(item.status || '').replace(/^./, (c) => c.toUpperCase()),
         createdAt: formatDate(item.created_at),
       }));
 
@@ -127,12 +129,50 @@ const ActivePlans = () => {
 
   useEffect(() => {
     setMenuOpen(null);
+    setStatusFilter('All');
     setCurrentPage(1);
   }, [showRequests]);
 
+  const dataSource = showRequests ? requestPlans : plansData;
+
+  /* ================= DYNAMIC STATUS OPTIONS ================= */
+  const statusOptions = useMemo(() => {
+    const defaults = showRequests
+      ? ['Pending', 'Approved', 'Rejected']
+      : ['Active', 'Completed', 'Inactive'];
+
+    const existing = dataSource
+      .map((item) => item.status)
+      .filter(Boolean);
+
+    return ['All', ...Array.from(new Set([...defaults, ...existing]))];
+  }, [dataSource, showRequests]);
+
+  /* ================= FILTERED DATA ================= */
+  const filteredData = useMemo(() => {
+    const q = searchTerm.toLowerCase().trim();
+    const selectedStatus = statusFilter.toLowerCase();
+
+    return dataSource.filter((item) => {
+      const matchesStatus =
+        selectedStatus === 'all' ||
+        String(item.status || '').toLowerCase() === selectedStatus;
+
+      const matchesSearch =
+        !q ||
+        String(item.user || '').toLowerCase().includes(q) ||
+        String(item.userCode || '').toLowerCase().includes(q) ||
+        String(item.planName || '').toLowerCase().includes(q) ||
+        String(item.depositAmount || item.amount || '').toLowerCase().includes(q) ||
+        String(item.status || '').toLowerCase().includes(q);
+
+      return matchesStatus && matchesSearch;
+    });
+  }, [dataSource, searchTerm, statusFilter]);
+
   /* ================= EXCEL EXPORT FUNCTION ================= */
   const exportToExcel = () => {
-    const dataToExport = showRequests ? requestPlans : plansData;
+    const dataToExport = filteredData;
 
     if (!dataToExport || dataToExport.length === 0) {
       toast.error("No data available to export");
@@ -171,7 +211,8 @@ const ActivePlans = () => {
     XLSX.utils.book_append_sheet(workbook, worksheet, sheetName);
 
     const dateStr = new Date().toISOString().slice(0, 10);
-    const fileName = `${showRequests ? 'Plan_Requests' : 'Active_Plans'}_${dateStr}.xlsx`;
+    const statusSuffix = statusFilter !== 'All' ? `_${statusFilter}` : '';
+    const fileName = `${showRequests ? 'Plan_Requests' : 'Active_Plans'}${statusSuffix}_${dateStr}.xlsx`;
 
     XLSX.writeFile(workbook, fileName);
     toast.success("Excel sheet downloaded successfully");
@@ -264,21 +305,6 @@ const ActivePlans = () => {
     }
   };
 
-  const dataSource = showRequests ? requestPlans : plansData;
-
-  const filteredData = useMemo(() => {
-    const q = searchTerm.toLowerCase().trim();
-    return dataSource.filter((item) => {
-      return (
-        String(item.user || '').toLowerCase().includes(q) ||
-        String(item.userCode || '').toLowerCase().includes(q) ||
-        String(item.planName || '').toLowerCase().includes(q) ||
-        String(item.depositAmount || item.amount || '').toLowerCase().includes(q) ||
-        String(item.status || '').toLowerCase().includes(q)
-      );
-    });
-  }, [dataSource, searchTerm]);
-
   const totalPages = Math.max(1, Math.ceil(filteredData.length / rowsPerPage));
   
   const currentItems = useMemo(() => {
@@ -292,7 +318,7 @@ const ActivePlans = () => {
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchTerm, rowsPerPage]);
+  }, [searchTerm, statusFilter, rowsPerPage]);
 
   const getPagination = () => {
     const pages = [];
@@ -311,6 +337,23 @@ const ActivePlans = () => {
       pages.push(totalPages);
     }
     return pages;
+  };
+
+  const getStatusBadgeStyle = (status) => {
+    const s = String(status || '').toLowerCase();
+    if (s === 'active' || s === 'approved') {
+      return 'bg-emerald-50 text-emerald-600 border-emerald-200';
+    }
+    if (s === 'completed') {
+      return 'bg-blue-50 text-[#0437cc] border-blue-200';
+    }
+    if (s === 'pending') {
+      return 'bg-amber-50 text-amber-600 border-amber-200 animate-pulse';
+    }
+    if (s === 'rejected' || s === 'inactive') {
+      return 'bg-rose-50 text-rose-600 border-rose-200';
+    }
+    return 'bg-slate-100 text-slate-500 border-slate-200';
   };
 
   const renderModal = () => {
@@ -367,7 +410,7 @@ const ActivePlans = () => {
     <div className="w-full max-w-7xl mx-auto space-y-8 text-slate-800 select-none bg-white/90 p-6 rounded-2xl shadow-md">
       
       {/* Dynamic Navigation & Filtering Header Panel */}
-      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 pb-6 border-b border-slate-200">
+      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 pb-6 border-b border-slate-200">
         <div>
           <h2 className="text-2xl sm:text-3xl font-black tracking-tight text-slate-900 flex items-center gap-2">
             <FiLayers className="text-[#0437cc] text-lg" />
@@ -378,16 +421,36 @@ const ActivePlans = () => {
           </p>
         </div>
 
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+        <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-3">
           {/* Search Input */}
-          <div className="relative flex items-center min-w-[240px]">
+          <div className="relative flex items-center min-w-[220px]">
+            <FiSearch className="absolute left-3.5 text-slate-400 text-xs pointer-events-none" />
             <input
               type="text"
               placeholder="Search index metadata..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              className="w-full bg-white border border-slate-300 rounded-xl px-4 py-2.5 text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#0437cc] shadow-xs transition"
+              className="w-full bg-white border border-slate-300 rounded-xl pl-9 pr-4 py-2.5 text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#0437cc] shadow-xs transition"
             />
+          </div>
+
+          {/* Status Filter Dropdown */}
+          <div className="relative flex items-center min-w-[155px]">
+            <FiFilter className="absolute left-3.5 text-slate-400 text-xs pointer-events-none" />
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="w-full bg-white border border-slate-300 rounded-xl pl-9 pr-8 py-2.5 text-xs font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#0437cc] shadow-xs transition cursor-pointer appearance-none"
+            >
+              {statusOptions.map((status) => (
+                <option key={status} value={status}>
+                  {status === 'All' ? 'All Status' : status}
+                </option>
+              ))}
+            </select>
+            <div className="absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none text-[8px] text-slate-400">
+              ▼
+            </div>
           </div>
 
           {/* Export Excel Button */}
@@ -462,13 +525,7 @@ const ActivePlans = () => {
                       </td>
                     )}
                     <td className="py-4 px-6">
-                      <span className={`inline-flex items-center px-2.5 py-1 rounded-md text-[10px] font-bold uppercase tracking-wider border ${
-                        plan.status === "Active" 
-                          ? 'bg-emerald-50 text-emerald-600 border-emerald-200' 
-                          : plan.status === "Pending"
-                          ? 'bg-amber-50 text-amber-600 border-amber-200 animate-pulse'
-                          : 'bg-slate-100 text-slate-500 border-slate-200'
-                      }`}>
+                      <span className={`inline-flex items-center px-2.5 py-1 rounded-md text-[10px] font-bold uppercase tracking-wider border ${getStatusBadgeStyle(plan.status)}`}>
                         {plan.status}
                       </span>
                     </td>
