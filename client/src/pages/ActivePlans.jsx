@@ -506,7 +506,7 @@ const ActivePlans = () => {
                               <button onClick={() => handleView(plan)} className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-[11px] text-slate-700 hover:bg-slate-50 transition cursor-pointer">
                                 <FiEye className="text-[10px] text-[#0437cc]" /> View Plan
                               </button>
-                              {/* <button onClick={() => handleStatusChange(plan)} className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-[11px] text-slate-700 hover:bg-slate-50 transition cursor-pointer">
+                              <button onClick={() => handleStatusChange(plan)} className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-[11px] text-slate-700 hover:bg-slate-50 transition cursor-pointer">
                                 {plan.status === 'Active' ? (
                                   <>
                                     <FiToggleLeft className="text-[10px] text-amber-500" /> Deactivate
@@ -516,7 +516,7 @@ const ActivePlans = () => {
                                     <FiToggleRight className="text-[10px] text-emerald-600" /> Activate
                                   </>
                                 )}
-                              </button> */}
+                              </button>
                               <hr className="border-slate-100 my-1" />
                               <button onClick={() => handleDelete(plan)} className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-[11px] text-rose-600 hover:bg-rose-50 transition cursor-pointer">
                                 <FiTrash2 className="text-[10px]" /> Delete Plan
