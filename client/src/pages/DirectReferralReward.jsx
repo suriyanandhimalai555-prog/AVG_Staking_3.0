@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from "react";
 import axios from "axios";
-import { FaPlane, FaTrophy, FaPlus, FaEdit, FaTrash, FaUsers, FaLayerGroup } from "react-icons/fa";
+import { FaPlane, FaTrophy, FaPlus, FaEdit, FaTrash, FaUsers, FaLayerGroup, FaFileExcel } from "react-icons/fa";
 import toast from "react-hot-toast";
+import * as XLSX from "xlsx";
 
 const DirectReferralReward = () => {
   const [tiers, setTiers] = useState([]);
@@ -90,6 +91,75 @@ const DirectReferralReward = () => {
     setShowModal(true);
   };
 
+  /* ================= EXCEL EXPORT ================= */
+  const exportToExcel = () => {
+    if (!achievers.length && !tiers.length) {
+      toast.error("No data available to export");
+      return;
+    }
+
+    const workbook = XLSX.utils.book_new();
+
+    // aoa_to_sheet keeps the column headings even when a list is empty
+    const addSheet = (name, rows, widths, moneyColumn) => {
+      const sheet = XLSX.utils.aoa_to_sheet(rows);
+      sheet["!cols"] = widths.map((wch) => ({ wch }));
+      if (moneyColumn !== undefined) {
+        for (let r = 1; r < rows.length; r++) {
+          const cell = sheet[XLSX.utils.encode_cell({ r, c: moneyColumn })];
+          if (cell && cell.t === "n") cell.z = "$#,##0.00";
+        }
+      }
+      XLSX.utils.book_append_sheet(workbook, sheet, name);
+    };
+
+    addSheet(
+      "Summary",
+      [
+        ["Metric", "Value"],
+        ["Total Configured Tiers", tiers.length],
+        ["Qualified Achievers", achievers.length],
+        ["Top Unlocked Destination", achievers[0]?.unlocked_tour || "-"],
+      ],
+      [28, 20]
+    );
+
+    addSheet(
+      "Achieved Users",
+      [
+        ["S.No", "User Name", "User Code", "Phone", "Direct Volume", "Unlocked Reward"],
+        ...achievers.map((item, index) => [
+          index + 1,
+          `${item.name || ""} ${item.lastname || ""}`.trim(),
+          item.user_code || "-",
+          String(item.phone || "-"),
+          Number(item.total_direct_volume || 0),
+          item.unlocked_tour || "-",
+        ]),
+      ],
+      [6, 28, 16, 18, 16, 24],
+      4
+    );
+
+    addSheet(
+      "Tour Tiers",
+      [
+        ["S.No", "Required Volume", "Proposed Tour"],
+        ...tiers.map((tier, index) => [
+          index + 1,
+          Number(tier.target_volume || 0),
+          tier.tour_name || "-",
+        ]),
+      ],
+      [6, 18, 28],
+      1
+    );
+
+    const dateStr = new Date().toLocaleDateString("en-CA"); // local YYYY-MM-DD
+    XLSX.writeFile(workbook, `Referral_Tour_Rewards_${dateStr}.xlsx`);
+    toast.success("Excel sheet downloaded successfully");
+  };
+
   if (loading) {
     return (
       <div className="flex h-[60vh] w-full items-center justify-center text-slate-500 font-bold">
@@ -112,28 +182,39 @@ const DirectReferralReward = () => {
           </p>
         </div>
 
-        {/* TAB TOGGLE SWITCH */}
-        <div className="flex items-center bg-white border border-slate-200 p-1 rounded-xl shrink-0 shadow-xs">
-          <button
-            onClick={() => setActiveTab("achievers")}
-            className={`flex items-center gap-2 px-4 py-2 text-xs font-bold rounded-lg transition-colors cursor-pointer ${
-              activeTab === "achievers"
-                ? "bg-[#0437cc] text-white shadow-xs"
-                : "text-slate-600 hover:text-slate-900"
-            }`}
-          >
-            <FaUsers /> Achieved Users ({achievers.length})
-          </button>
-          <button
-            onClick={() => setActiveTab("tiers")}
-            className={`flex items-center gap-2 px-4 py-2 text-xs font-bold rounded-lg transition-colors cursor-pointer ${
-              activeTab === "tiers"
-                ? "bg-[#0437cc] text-white shadow-xs"
-                : "text-slate-600 hover:text-slate-900"
-            }`}
-          >
-            <FaLayerGroup /> Manage Tiers ({tiers.length})
-          </button>
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 shrink-0">
+        {/* EXPORT EXCEL BUTTON */}
+        <button
+          type="button"
+          onClick={exportToExcel}
+          className="flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-bold rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 transition shadow-xs cursor-pointer active:scale-95"
+        >
+          <FaFileExcel /> Export Excel
+        </button>
+
+          {/* TAB TOGGLE SWITCH */}
+          <div className="flex items-center bg-white border border-slate-200 p-1 rounded-xl shrink-0 shadow-xs">
+            <button
+              onClick={() => setActiveTab("achievers")}
+              className={`flex items-center gap-2 px-4 py-2 text-xs font-bold rounded-lg transition-colors cursor-pointer ${
+                activeTab === "achievers"
+                  ? "bg-[#0437cc] text-white shadow-xs"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              <FaUsers /> Achieved Users ({achievers.length})
+            </button>
+            <button
+              onClick={() => setActiveTab("tiers")}
+              className={`flex items-center gap-2 px-4 py-2 text-xs font-bold rounded-lg transition-colors cursor-pointer ${
+                activeTab === "tiers"
+                  ? "bg-[#0437cc] text-white shadow-xs"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              <FaLayerGroup /> Manage Tiers ({tiers.length})
+            </button>
+          </div>
         </div>
       </div>
 
