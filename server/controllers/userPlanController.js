@@ -374,7 +374,7 @@ export const getUserPlans = async (req, res) => {
             ? ((Math.min(total, maxReturn) / maxReturn) * 100).toFixed(2)
             : "0.00",
 
-        status: total >= maxReturn ? "completed" : "active",
+        status: total >= maxReturn ? "completed" : p.status,
       };
     });
 
@@ -892,26 +892,46 @@ export const deleteUserPlan = async (req, res) => {
   }
 };
 
-// UPDATE STATUS (ACTIVE / INACTIVE)
+// UPDATE STATUS (ACTIVE / INACTIVE) - admin only
 export const updateUserPlanStatus = async (req, res) => {
-  try {
-    const { id } = req.params;
-    const { status } = req.body;
+  const status = String(req.body?.status || "").toLowerCase();
+  if (!["active", "inactive"].includes(status)) {
+    return res.status(400).json({ message: "Invalid status" });
+  }
 
-    await pool.query(
-      "UPDATE user_plans SET status = $1 WHERE id = $2",
-      [status.toLowerCase(), id]
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    // tells the DB guard this is a deliberate admin change
+    await client.query("SELECT set_config('app.manual_status', 'on', true)");
+
+    const result = await client.query(
+      "UPDATE user_plans SET status = $1 WHERE id = $2 AND status <> 'pending' RETURNING id",
+      [status, req.params.id]
     );
 
+    if (!result.rows.length) {
+      await client.query("ROLLBACK");
+      return res.status(404).json({ message: "Plan not found or still pending" });
+    }
+
+    await client.query("COMMIT");
+    console.log(`Plan ${req.params.id} set to ${status} by user ${req.user.id}`);
     res.json({ message: "Status updated" });
   } catch (err) {
+    await client.query("ROLLBACK");
+    console.error("updateUserPlanStatus error:", err);
     res.status(500).json({ error: err.message });
+  } finally {
+    client.release();
   }
 };
 
 // controller/userPlanController.js
 
 export const updateUserPlan = async (req, res) => {
+  const client = await pool.connect();
+
   try {
     const { id } = req.params;
     const { amount, status } = req.body;
@@ -923,9 +943,10 @@ export const updateUserPlan = async (req, res) => {
       return res.status(400).json({ message: "Nothing to update" });
     }
 
-    await pool.query("BEGIN");
+    await client.query("BEGIN");
+    await client.query("SELECT set_config('app.manual_status', 'on', true)");
 
-    const currentRes = await pool.query(
+    const currentRes = await client.query(
       `
       SELECT up.id, up.amount, up.status, p.roi
       FROM user_plans up
@@ -939,13 +960,13 @@ export const updateUserPlan = async (req, res) => {
     const current = currentRes.rows[0];
 
     if (!current) {
-      await pool.query("ROLLBACK");
+      await client.query("ROLLBACK");
       return res.status(404).json({ message: "Plan not found" });
     }
 
     const nextAmount = hasAmount ? Number(amount) : Number(current.amount);
     if (!Number.isFinite(nextAmount) || nextAmount <= 0) {
-      await pool.query("ROLLBACK");
+      await client.query("ROLLBACK");
       return res.status(400).json({ message: "Invalid amount" });
     }
 
@@ -955,7 +976,7 @@ export const updateUserPlan = async (req, res) => {
 
     const allowedStatus = ["active", "inactive", "pending"];
     if (!allowedStatus.includes(nextStatus)) {
-      await pool.query("ROLLBACK");
+      await client.query("ROLLBACK");
       return res.status(400).json({ message: "Invalid status" });
     }
 
@@ -965,7 +986,7 @@ export const updateUserPlan = async (req, res) => {
 
     const dailyROI = (nextAmount * roiPercent) / 100;
 
-    const updateRes = await pool.query(
+    const updateRes = await client.query(
       `
       UPDATE user_plans
       SET amount = $1,
@@ -977,15 +998,17 @@ export const updateUserPlan = async (req, res) => {
       [nextAmount, dailyROI, nextStatus, id]
     );
 
-    await pool.query("COMMIT");
+    await client.query("COMMIT");
 
     res.json({
       message: "Plan updated successfully",
       plan: updateRes.rows[0],
     });
   } catch (err) {
-    await pool.query("ROLLBACK");
+    await client.query("ROLLBACK");
     console.error("updateUserPlan error:", err);
     res.status(500).json({ error: err.message });
+  } finally {
+    client.release();
   }
 };

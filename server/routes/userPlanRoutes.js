@@ -20,28 +20,23 @@ import {
 
 const router = express.Router();
 
+// user routes
 router.post("/buy", verifyToken, buyPlan);
 router.get("/my", verifyToken, getUserPlans);
-router.get("/all", verifyToken, getAllUserPlans);
-
 router.get("/roi-history", verifyToken, getROIHistory);
-router.get("/roi-all", verifyToken, getAllROI);
-
 router.get("/my-total-roi", verifyToken, getMyTotalROI);
-
 router.get("/deposits", verifyToken, getUserDeposits);
-
 router.get("/transactions", verifyToken, getAllTransactions);
 
+// admin routes
+router.get("/all", verifyToken, isAdmin, getAllUserPlans);
+router.get("/roi-all", verifyToken, isAdmin, getAllROI);
 router.get("/transactions-all", verifyToken, isAdmin, getAllTransactionsAdmin);
-
-router.delete("/:id", verifyToken, isAdmin, deleteUserPlan);
+router.get("/requests", verifyToken, isAdmin, getPendingUserPlanRequests);
 router.put("/:id/status", verifyToken, isAdmin, updateUserPlanStatus);
-
-router.get("/requests", verifyToken, getPendingUserPlanRequests);
-router.put("/:id/approve", verifyToken, approveUserPlanRequest);
-router.put("/:id/reject",verifyToken, rejectUserPlanRequest);
-
-router.put("/:id", verifyToken, updateUserPlan);
+router.put("/:id/approve", verifyToken, isAdmin, approveUserPlanRequest);
+router.put("/:id/reject", verifyToken, isAdmin, rejectUserPlanRequest);
+router.put("/:id", verifyToken, isAdmin, updateUserPlan);
+router.delete("/:id", verifyToken, isAdmin, deleteUserPlan);
 
 export default router;
