@@ -178,19 +178,32 @@ const UserReward = () => {
                                     >
                                       {t.achieved ? "✓" : i + 1}
                                     </div>
-                                    <div className="flex-1 text-xs">
-                                      <p className="font-bold">
-                                        {t.percent}% - ${Number(t.amount || 0).toLocaleString()}
-                                      </p>
-                                      {t.achieved ? (
-                                        <span className="text-[10px] font-semibold text-emerald-600">
-                                          Completed by {t.by}
+                                    <div className="flex-1 min-w-[180px] text-xs space-y-1.5">
+                                      <div className="flex justify-between gap-3 font-bold">
+                                        <span>
+                                          {t.percent}% - ${Number(t.amount || 0).toLocaleString()}
                                         </span>
-                                      ) : (
-                                        <span className="text-[10px] font-medium text-slate-400">
-                                          Pending milestone
+                                        <span className={t.achieved ? "text-emerald-600" : "text-[#0437cc]"}>
+                                          {Number(t.completed_percent || 0)}% / {t.percent}%
                                         </span>
-                                      )}
+                                      </div>
+
+                                      <div className="h-1.5 w-full bg-slate-200 rounded-full overflow-hidden">
+                                        <div
+                                          className={`h-full rounded-full ${t.achieved ? "bg-emerald-500" : "bg-[#0437cc]"}`}
+                                          style={{
+                                            width: `${Math.min(100, (Number(t.completed_amount || 0) / Number(t.amount || 1)) * 100)}%`,
+                                          }}
+                                        />
+                                      </div>
+
+                                      <span
+                                        className={`block text-[10px] font-semibold ${t.achieved ? "text-emerald-600" : "text-slate-400"}`}
+                                      >
+                                        ${Number(t.completed_amount || 0).toLocaleString()} of $
+                                        {Number(t.amount || 0).toLocaleString()}
+                                        {t.achieved ? ` • Completed by ${t.by}` : t.by ? ` • ${t.by}` : " • Not started"}
+                                      </span>
                                     </div>
                                   </div>
                                 ))}

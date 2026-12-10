@@ -160,46 +160,41 @@ export const getRanksUser = async (req, res) => {
     const results = [];
 
     for (const rank of ranks) {
-      const milestones = [
-        { percent: 40, amount: rank.target_amount * 0.4 },
-        { percent: 30, amount: rank.target_amount * 0.3 },
-        { percent: 30, amount: rank.target_amount * 0.3 },
+      const target = Number(rank.target_amount);
+
+      // 40% = strongest leg, 30% = second leg, 30% = all other legs together
+      const legs = [
+        { percent: 40, business: branches[0]?.business || 0, name: branches[0]?.name },
+        { percent: 30, business: branches[1]?.business || 0, name: branches[1]?.name },
+        {
+          percent: 30,
+          business: branches.slice(2).reduce((sum, b) => sum + b.business, 0),
+          name: "Combined Team",
+        },
       ];
 
-      const timeline = [];
+      const timeline = legs.map((leg) => {
+        const amount = (target * leg.percent) / 100;
+        const completedAmount = Math.min(leg.business, amount); // never above the slot
+        // rounded down, so 39.999% is never shown as 40%
+        const completedPercent =
+          target > 0 ? Math.floor((completedAmount / target) * 10000 + 1e-6) / 100 : 0;
 
-      const firstLeg = branches[0];
-      timeline.push({
-        percent: 40,
-        amount: milestones[0].amount,
-        achieved: firstLeg && firstLeg.business >= milestones[0].amount,
-        by: firstLeg && firstLeg.business >= milestones[0].amount ? firstLeg.name : null,
+        return {
+          percent: leg.percent,
+          amount,
+          completed_amount: completedAmount,
+          completed_percent: completedPercent,
+          achieved: completedAmount >= amount,
+          by: completedAmount > 0 ? leg.name : null,
+        };
       });
 
-      const secondLeg = branches[1];
-      timeline.push({
-        percent: 30,
-        amount: milestones[1].amount,
-        achieved: secondLeg && secondLeg.business >= milestones[1].amount,
-        by: secondLeg && secondLeg.business >= milestones[1].amount ? secondLeg.name : null,
-      });
+      // progress now includes partly completed slots
+      const progress = timeline.reduce((sum, t) => sum + t.completed_amount, 0);
 
-      const remainingBusiness = branches
-        .slice(2)
-        .reduce((sum, b) => sum + b.business, 0);
-
-      timeline.push({
-        percent: 30,
-        amount: milestones[2].amount,
-        achieved: remainingBusiness >= milestones[2].amount,
-        by: remainingBusiness >= milestones[2].amount ? "Combined Team" : null,
-      });
-
-      const progress = timeline
-        .filter((t) => t.achieved)
-        .reduce((sum, t) => sum + t.amount, 0);
-
-      const unlocked = progress >= rank.target_amount;
+      // unlocked only when all three slots are full
+      const unlocked = timeline.every((t) => t.achieved);
       const today = getISTDate();
 
       const rewardRow = await pool.query(
