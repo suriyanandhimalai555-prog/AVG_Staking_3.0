@@ -1,10 +1,20 @@
 import cron from "node-cron";
 import { pool } from "../config/db.js";
 
-// First number in a value like "1%", "Daily 1.5%" or "3X"
+// First number in a value like "0.5 % / Day" or "3 X"
 const parseNumber = (value, fallback = 0) => {
   const match = String(value ?? "").match(/\d+(\.\d+)?/);
   return match ? parseFloat(match[0]) : fallback;
+};
+const round2 = (n) => Number(Number(n).toFixed(2));
+
+const markCompleted = async (planId) => {
+  try {
+    await pool.query(`UPDATE user_plans SET status='completed' WHERE id=$1 AND status='active'`, [planId]);
+  } catch (e) {
+    // payout decision never depends on this update
+    console.error(`Could not mark plan ${planId} completed:`, e.message);
+  }
 };
 
 cron.schedule(
@@ -13,88 +23,95 @@ cron.schedule(
     console.log("Running ROI cron at 11:50 PM IST...");
 
     try {
-      const plans = await pool.query(`
-        SELECT up.id, up.user_id, up.plan_id, up.amount, p.roi, p.ceiling_limit
+      // Same data the Portfolio page (getUserPlans) uses:
+      // every non-pending plan of every user who has at least one active plan
+      const plansRes = await pool.query(`
+        SELECT up.id, up.user_id, up.plan_id, up.amount, up.status, p.roi, p.ceiling_limit,
+          COALESCE((SELECT SUM(r.amount) FROM roi_transactions r
+                    WHERE r.user_plan_id = up.id AND r.user_id = up.user_id), 0) AS roi_paid,
+          EXISTS (SELECT 1 FROM roi_transactions r
+                  WHERE r.user_plan_id = up.id
+                    AND r.created_at > NOW() - INTERVAL '12 hours') AS paid_recently
         FROM user_plans up
         JOIN plans p ON p.id = up.plan_id
-        WHERE up.status = 'active'
-        ORDER BY up.id
+        WHERE up.status <> 'pending'
+          AND up.user_id IN (SELECT user_id FROM user_plans WHERE status = 'active')
+        ORDER BY up.user_id, up.created_at ASC, up.id ASC
       `);
 
-      let paid = 0;
-      let failed = 0;
+      const refRes = await pool.query(`
+        SELECT user_id, SUM(amount) AS total
+        FROM level_income
+        WHERE user_id IN (SELECT user_id FROM user_plans WHERE status = 'active')
+        GROUP BY user_id
+      `);
+      const referralByUser = new Map(refRes.rows.map((r) => [r.user_id, Number(r.total || 0)]));
 
-      for (const plan of plans.rows) {
-        // one bad plan must not stop the remaining plans
-        try {
-          const amount = Number(plan.amount || 0);
-          const dailyROI = (amount * parseNumber(plan.roi)) / 100;
+      const byUser = new Map();
+      for (const row of plansRes.rows) {
+        if (!byUser.has(row.user_id)) byUser.set(row.user_id, []);
+        byUser.get(row.user_id).push(row);
+      }
 
-          if (dailyROI <= 0) {
-            console.warn(`Skip plan ${plan.id}: amount=${plan.amount}, roi=${plan.roi}`);
-            continue;
-          }
+      let paid = 0, failed = 0, full = 0, active = 0;
 
-          // same ceiling rule as userPlanController (not a fixed 2X)
-          const maxReturn = amount * (parseNumber(plan.ceiling_limit, 2) || 2);
+      for (const [userId, userPlans] of byUser) {
+        // 1) ROI is locked first on each plan
+        const state = userPlans.map((p) => ({
+          ...p,
+          max: Number(p.amount || 0) * (parseNumber(p.ceiling_limit, 2) || 2),
+          used: Number(p.roi_paid || 0),
+        }));
 
-          // count only income that belongs to this plan's owner
-          const totalRes = await pool.query(
-            `
-            SELECT
-              COALESCE((SELECT SUM(amount) FROM roi_transactions
-                        WHERE user_plan_id = $1), 0) AS roi,
-              COALESCE((SELECT SUM(amount) FROM level_income
-                        WHERE credited_user_plan_id = $1
-                          AND user_id = $2
-                          AND income_type IN ('direct','plan_direct','level')), 0) AS referral,
-              EXISTS (SELECT 1 FROM roi_transactions
-                      WHERE user_plan_id = $1
-                        AND created_at > NOW() - INTERVAL '12 hours') AS paid_today
-            `,
-            [plan.id, plan.user_id]
-          );
+        // 2) all referral income fills the oldest plan first (same as Portfolio page)
+        let referral = referralByUser.get(userId) || 0;
+        for (const s of state) {
+          if (referral <= 0) break;
+          const take = Math.min(Math.max(0, s.max - s.used), referral);
+          s.used += take;
+          referral -= take;
+        }
 
-          const row = totalRes.rows[0];
-          const currentTotal = Number(row.roi) + Number(row.referral);
-          const remaining = Number((maxReturn - currentTotal).toFixed(2));
+        // 3) pay ROI only to ACTIVE plans that still have room
+        for (const s of state) {
+          if (s.status !== "active") continue;
+          active++;
 
-          if (remaining <= 0) {
-            console.log(`Plan ${plan.id} reached ceiling: ${currentTotal}/${maxReturn}`);
+          try {
+            const dailyROI = round2((Number(s.amount || 0) * parseNumber(s.roi)) / 100);
+            const remaining = round2(s.max - s.used);
+
+            if (remaining <= 0) {
+              full++;
+              console.log(`Plan ${s.id} (user ${userId}) full: ${round2(s.used)}/${round2(s.max)} -> no ROI`);
+              await markCompleted(s.id);
+              continue;
+            }
+            if (dailyROI <= 0) {
+              console.warn(`Skip plan ${s.id}: amount=${s.amount}, roi=${s.roi}`);
+              continue;
+            }
+            if (s.paid_recently) continue;
+
+            const todayROI = Math.min(dailyROI, remaining);
+
             await pool.query(
-              `UPDATE user_plans SET status='completed' WHERE id=$1`,
-              [plan.id]
+              `INSERT INTO roi_transactions
+               (user_id, plan_id, user_plan_id, amount, total_earned, created_at)
+               VALUES ($1, $2, $3, $4, $5, CURRENT_TIMESTAMP)`,
+              [s.user_id, s.plan_id, s.id, todayROI, round2(s.used + todayROI)]
             );
-            continue;
+            paid++;
+
+            if (todayROI >= remaining) await markCompleted(s.id);
+          } catch (planErr) {
+            failed++;
+            console.error(`ROI failed for plan ${s.id}, user ${userId}:`, planErr.message);
           }
-
-          if (row.paid_today) continue;
-
-          const todayROI = Math.min(dailyROI, remaining);
-
-          await pool.query(
-            `
-            INSERT INTO roi_transactions
-            (user_id, plan_id, user_plan_id, amount, total_earned, created_at)
-            VALUES ($1, $2, $3, $4, $5, CURRENT_TIMESTAMP)
-            `,
-            [plan.user_id, plan.plan_id, plan.id, todayROI, currentTotal + todayROI]
-          );
-          paid++;
-
-          if (todayROI >= remaining) {
-            await pool.query(
-              `UPDATE user_plans SET status='completed' WHERE id=$1`,
-              [plan.id]
-            );
-          }
-        } catch (planErr) {
-          failed++;
-          console.error(`ROI failed for plan ${plan.id}, user ${plan.user_id}:`, planErr.message);
         }
       }
 
-      console.log(`ROI cron completed: ${paid} paid, ${failed} failed, ${plans.rows.length} active`);
+      console.log(`ROI cron completed: ${paid} paid, ${full} full (skipped), ${failed} failed, ${active} active`);
     } catch (err) {
       console.error("ROI CRON ERROR:", err);
     }
