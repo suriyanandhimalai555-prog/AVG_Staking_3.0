@@ -8,12 +8,24 @@ const parseNumber = (value, fallback = 0) => {
 };
 const round2 = (n) => Number(Number(n).toFixed(2));
 
-const markCompleted = async (planId) => {
+// Status change marked as deliberate, so the DB status guard allows it
+const setStatus = async (planId, from, to) => {
+  const client = await pool.connect();
   try {
-    await pool.query(`UPDATE user_plans SET status='completed' WHERE id=$1 AND status='active'`, [planId]);
+    await client.query("BEGIN");
+    await client.query("SELECT set_config('app.manual_status', 'on', true)");
+    const r = await client.query(
+      `UPDATE user_plans SET status = $1 WHERE id = $2 AND status = $3`,
+      [to, planId, from]
+    );
+    await client.query("COMMIT");
+    return r.rowCount === 1;
   } catch (e) {
-    // payout decision never depends on this update
-    console.error(`Could not mark plan ${planId} completed:`, e.message);
+    await client.query("ROLLBACK").catch(() => {});
+    console.error(`Could not change plan ${planId} ${from} -> ${to}:`, e.message);
+    return false;
+  } finally {
+    client.release();
   }
 };
 
@@ -24,7 +36,7 @@ cron.schedule(
 
     try {
       // Same data the Portfolio page (getUserPlans) uses:
-      // every non-pending plan of every user who has at least one active plan
+      // every non-pending plan of users who have an active or completed plan
       const plansRes = await pool.query(`
         SELECT up.id, up.user_id, up.plan_id, up.amount, up.status, p.roi, p.ceiling_limit,
           COALESCE((SELECT SUM(r.amount) FROM roi_transactions r
@@ -35,14 +47,14 @@ cron.schedule(
         FROM user_plans up
         JOIN plans p ON p.id = up.plan_id
         WHERE up.status <> 'pending'
-          AND up.user_id IN (SELECT user_id FROM user_plans WHERE status = 'active')
+          AND up.user_id IN (SELECT user_id FROM user_plans WHERE status IN ('active','completed'))
         ORDER BY up.user_id, up.created_at ASC, up.id ASC
       `);
 
       const refRes = await pool.query(`
         SELECT user_id, SUM(amount) AS total
         FROM level_income
-        WHERE user_id IN (SELECT user_id FROM user_plans WHERE status = 'active')
+        WHERE user_id IN (SELECT user_id FROM user_plans WHERE status IN ('active','completed'))
         GROUP BY user_id
       `);
       const referralByUser = new Map(refRes.rows.map((r) => [r.user_id, Number(r.total || 0)]));
@@ -53,7 +65,7 @@ cron.schedule(
         byUser.get(row.user_id).push(row);
       }
 
-      let paid = 0, failed = 0, full = 0, active = 0;
+      let paid = 0, reactivated = 0, nowFull = 0, failed = 0;
 
       for (const [userId, userPlans] of byUser) {
         // 1) ROI is locked first on each plan
@@ -72,21 +84,31 @@ cron.schedule(
           referral -= take;
         }
 
-        // 3) pay ROI only to ACTIVE plans that still have room
+        // 3) decide from real room left, not from the saved status
         for (const s of state) {
-          if (s.status !== "active") continue;
-          active++;
+          if (s.status !== "active" && s.status !== "completed") continue; // inactive stays untouched
 
           try {
-            const dailyROI = round2((Number(s.amount || 0) * parseNumber(s.roi)) / 100);
             const remaining = round2(s.max - s.used);
 
             if (remaining <= 0) {
-              full++;
-              console.log(`Plan ${s.id} (user ${userId}) full: ${round2(s.used)}/${round2(s.max)} -> no ROI`);
-              await markCompleted(s.id);
+              if (s.status === "active") {
+                nowFull++;
+                console.log(`Plan ${s.id} (user ${userId}) full: ${round2(s.used)}/${round2(s.max)} -> completed, no ROI`);
+                await setStatus(s.id, "active", "completed");
+              }
               continue;
             }
+
+            // plan has room but was wrongly marked completed -> bring it back
+            if (s.status === "completed") {
+              const ok = await setStatus(s.id, "completed", "active");
+              if (!ok) continue;
+              reactivated++;
+              console.log(`Plan ${s.id} (user ${userId}) reactivated: ${round2(s.used)}/${round2(s.max)}`);
+            }
+
+            const dailyROI = round2((Number(s.amount || 0) * parseNumber(s.roi)) / 100);
             if (dailyROI <= 0) {
               console.warn(`Skip plan ${s.id}: amount=${s.amount}, roi=${s.roi}`);
               continue;
@@ -103,7 +125,7 @@ cron.schedule(
             );
             paid++;
 
-            if (todayROI >= remaining) await markCompleted(s.id);
+            if (todayROI >= remaining) await setStatus(s.id, "active", "completed");
           } catch (planErr) {
             failed++;
             console.error(`ROI failed for plan ${s.id}, user ${userId}:`, planErr.message);
@@ -111,7 +133,9 @@ cron.schedule(
         }
       }
 
-      console.log(`ROI cron completed: ${paid} paid, ${full} full (skipped), ${failed} failed, ${active} active`);
+      console.log(
+        `ROI cron completed: ${paid} paid, ${reactivated} reactivated, ${nowFull} newly full, ${failed} failed`
+      );
     } catch (err) {
       console.error("ROI CRON ERROR:", err);
     }
